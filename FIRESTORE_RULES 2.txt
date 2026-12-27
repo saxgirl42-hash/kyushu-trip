@@ -1,0 +1,33 @@
+// Firebase Console → Firestore Database → Rules
+// Google 登入後，只有旅行本 owner 或 owner 授權的 UID 能讀寫。
+// 旅遊帳本的記帳採單筆文件，避免雙人同時新增資料互相覆蓋。
+// 設定 rules_version = '2' 並發佈以下規則。
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function trip(tripId) {
+      return get(/databases/$(database)/documents/trips/$(tripId));
+    }
+    function isMember(tripId) {
+      return signedIn() && request.auth.uid in trip(tripId).data.memberUids;
+    }
+    match /trips/{tripId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll(['ownerUid', 'memberUids'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberUids == [request.auth.uid];
+      allow read: if signedIn() && request.auth.uid in resource.data.memberUids;
+      allow update: if signedIn()
+        && request.auth.uid == resource.data.ownerUid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.memberUids is list
+        && request.resource.data.memberUids.hasAll([resource.data.ownerUid]);
+      allow delete: if false;
+      match /expenses/{expenseId} {
+        allow read, create, update, delete: if isMember(tripId);
+      }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
